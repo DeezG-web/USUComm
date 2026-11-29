@@ -1,0 +1,12 @@
+@extends('layouts.app')
+@section('title','Beranda')
+@section('content')
+<div class="welcome-head"><div><span class="eyebrow">YOUR CAMPUS SPACE</span><h1>Hai, {{ explode(' ',auth()->user()->name)[0] }} ✦</h1><p>Satu kampus, banyak cerita. Mulai koneksi baru hari ini.</p></div><a class="primary" href="/matching">✳ Mulai Random Match</a></div>
+<section class="hero"><div class="hero-copy"><small>MEET · CONNECT · COMMUNICATE</small><h2>Koneksi baru bisa dimulai dari satu obrolan.</h2><p>Temukan mahasiswa USU secara acak, berbagi cerita, dan bangun lingkaranmu di luar circle yang sudah ada.</p><a class="primary" href="/matching">Temukan teman baru →</a></div><div class="hero-art" aria-hidden="true"><span class="bubble one"></span><div class="hero-orb">● ●</div><span class="bubble two"></span></div></section>
+<div class="quick-grid">
+    <a class="quick-card" href="/matching"><span>✳</span><h3>Random Match</h3><p>Mulai pencarian mahasiswa USU secara acak.</p><small>Start matching →</small></a>
+    <a class="quick-card" href="/messages"><span>▤</span><h3>Pesan</h3><p>Lihat dan lanjutkan percakapanmu.</p><small>Buka pesan →</small></a>
+    <a class="quick-card" href="/friends"><span>♧</span><h3>Teman</h3><p>Kelola koneksi dan teman kampusmu.</p><small>Lihat teman →</small></a>
+</div>
+<div class="dashboard-grid"><section class="panel"><div class="panel-head"><h2>Aktivitas Terbaru</h2><a href="/profile">Lihat profil →</a></div><div class="activity-list"><div class="activity-row"><span>✓</span><div><strong>Identitas mahasiswa</strong><small>{{ auth()->user()->verification_status==='approved'?'Verifikasi disetujui':'Menunggu tinjauan admin' }}</small></div></div><div class="activity-row"><span>✦</span><div><strong>Siap mulai terhubung</strong><small>Gunakan Random Match untuk mencari koneksi baru</small></div></div></div></section><aside class="panel profile-summary"><span class="side-avatar">{{ strtoupper(substr(auth()->user()->name,0,1)) }}</span><h3>{{ auth()->user()->name }}</h3><p>{{ auth()->user()->nim }} · {{ auth()->user()->faculty ?: 'USU Student' }}</p><div class="summary-actions"><a class="secondary-btn" href="/profile">Profil</a><a class="outline-btn" href="/settings">Pengaturan</a></div></aside></div>
+@endsection

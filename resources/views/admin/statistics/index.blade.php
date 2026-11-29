@@ -1,0 +1,14 @@
+@extends('layouts.admin')
+@section('title','Activity Statistics')
+@section('content')
+<div class="page-heading"><div><small>ANALYTICS</small><h1>Activity Statistics</h1><p>Ringkasan penggunaan USUComm berdasarkan data aktual.</p></div><form method="GET"><select name="period" onchange="this.form.submit()"><option value="7" {{ $period==='7'?'selected':'' }}>7 hari terakhir</option><option value="30" {{ $period==='30'?'selected':'' }}>30 hari terakhir</option></select></form></div>
+<div class="metric-grid small">
+    <div class="metric"><span>Daily Active Users</span><strong>{{ number_format($stats['daily']) }}</strong></div><div class="metric"><span>Weekly Active Users</span><strong>{{ number_format($stats['weekly']) }}</strong></div><div class="metric"><span>Monthly Active Users</span><strong>{{ number_format($stats['monthly']) }}</strong></div><div class="metric"><span>Total Registered</span><strong>{{ number_format($stats['registered']) }}</strong></div><div class="metric"><span>Total Matches</span><strong>{{ number_format($stats['matches']) }}</strong></div><div class="metric"><span>Total Messages</span><strong>{{ number_format($stats['messages']) }}</strong></div>
+</div>
+<div class="dashboard-grid">
+    <div class="panel"><div class="panel-title"><div><small>TRENDS</small><h2>User Registration</h2></div></div>@if($growth->count())<div class="bar-chart">@foreach($growth as $date=>$value)<div><i style="height:{{ max(12,$value*18) }}px"></i><span>{{ \Carbon\Carbon::parse($date)->format('d/m') }}</span></div>@endforeach</div>@else<div class="empty">Tidak ada registrasi pada periode ini.</div>@endif</div>
+    <div class="panel"><div class="panel-title"><div><small>ENGAGEMENT</small><h2>Daily Active Users</h2></div></div>@if($active->count())<div class="bar-chart sage">@foreach($active as $date=>$value)<div><i style="height:{{ max(12,$value*18) }}px"></i><span>{{ \Carbon\Carbon::parse($date)->format('d/m') }}</span></div>@endforeach</div>@else<div class="empty">Belum ada aktivitas pada periode ini.</div>@endif</div>
+    <div class="panel"><div class="panel-title"><div><small>FEATURES</small><h2>Matching Activity</h2></div></div>@if($matches->count())<div class="bar-chart">@foreach($matches as $date=>$value)<div><i style="height:{{ max(12,$value*18) }}px"></i><span>{{ \Carbon\Carbon::parse($date)->format('d/m') }}</span></div>@endforeach</div>@else<div class="empty">Belum ada matching tercatat.</div>@endif</div>
+    <div class="panel"><div class="panel-title"><div><small>FEATURES</small><h2>Messaging Activity</h2></div></div>@if($messages->count())<div class="bar-chart sage">@foreach($messages as $date=>$value)<div><i style="height:{{ max(12,$value*18) }}px"></i><span>{{ \Carbon\Carbon::parse($date)->format('d/m') }}</span></div>@endforeach</div>@else<div class="empty">Belum ada pesan tercatat.</div>@endif</div>
+</div>
+@endsection
