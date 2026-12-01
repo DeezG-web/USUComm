@@ -1,39 +1,83 @@
 <?php
-use Illuminate\Support\Facades\Route;
+
+use App\Http\Controllers\Admin\ModerationController;
+use App\Http\Controllers\Admin\OverviewController;
+use App\Http\Controllers\Admin\RestrictionController;
+use App\Http\Controllers\Admin\SettingsController as AdminSettingsController;
+use App\Http\Controllers\Admin\StatisticsController;
+use App\Http\Controllers\Admin\UserManagementController;
+use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BanAppealController;
 use App\Http\Controllers\PageController;
-Route::get('/',fn()=>auth()->check()?redirect('/dashboard'):view('landing'));
-Route::middleware('guest')->group(function(){
- Route::get('/login',[AuthController::class,'loginForm'])->name('login');
- Route::post('/login',[AuthController::class,'login']);
- Route::get('/register',[AuthController::class,'registerForm'])->name('register');
- Route::post('/register',[AuthController::class,'register']);
-});
-Route::post('/logout',[AuthController::class,'logout'])->middleware('auth')->name('logout');
-Route::middleware('auth')->group(function(){
- Route::get('/dashboard',[PageController::class,'dashboard'])->name('dashboard');
- foreach(['matching','friends','messages','profile','settings'] as $page)
-  Route::get('/'.$page,[PageController::class,'show'])->defaults('page',$page)->name($page);
- Route::patch('/profile',[App\Http\Controllers\ProfileController::class,'update'])->name('profile.update');
- Route::post('/settings',[App\Http\Controllers\SettingsController::class,'update'])->name('settings.update');
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\VerificationSubmissionController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', fn () => auth()->check() ? redirect('/dashboard') : view('landing'));
+
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'loginForm'])->name('login');
+    Route::post('/login', [AuthController::class, 'login']);
+    Route::get('/register', [AuthController::class, 'registerForm'])->name('register');
+    Route::post('/register', [AuthController::class, 'register']);
 });
 
-Route::middleware(['auth','admin'])->prefix('admin')->name('admin.')->group(function(){
-    Route::get('/',[App\Http\Controllers\Admin\OverviewController::class,'index'])->name('overview');
-    Route::get('/users',[App\Http\Controllers\Admin\UserManagementController::class,'index'])->name('users.index');
-    Route::get('/users/{user}',[App\Http\Controllers\Admin\UserManagementController::class,'show'])->name('users.show');
-    Route::patch('/users/{user}/status',[App\Http\Controllers\Admin\UserManagementController::class,'status'])->name('users.status');
-    Route::delete('/users/{user}',[App\Http\Controllers\Admin\UserManagementController::class,'destroy'])->name('users.destroy');
-    Route::get('/verification',[App\Http\Controllers\Admin\VerificationController::class,'index'])->name('verification.index');
-    Route::post('/verification/{verification}/approve',[App\Http\Controllers\Admin\VerificationController::class,'approve'])->name('verification.approve');
-    Route::post('/verification/{verification}/reject',[App\Http\Controllers\Admin\VerificationController::class,'reject'])->name('verification.reject');
-    Route::get('/reports',[App\Http\Controllers\Admin\ModerationController::class,'index'])->name('reports.index');
-    Route::patch('/reports/{report}',[App\Http\Controllers\Admin\ModerationController::class,'update'])->name('reports.update');
-    Route::get('/bans',[App\Http\Controllers\Admin\RestrictionController::class,'index'])->name('bans.index');
-    Route::post('/bans',[App\Http\Controllers\Admin\RestrictionController::class,'store'])->name('bans.store');
-    Route::patch('/bans/{restriction}/lift',[App\Http\Controllers\Admin\RestrictionController::class,'lift'])->name('bans.lift');
-    Route::patch('/appeals/{appeal}',[App\Http\Controllers\Admin\RestrictionController::class,'appeal'])->name('appeals.update');
-    Route::get('/statistics',[App\Http\Controllers\Admin\StatisticsController::class,'index'])->name('statistics');
-    Route::get('/settings',[App\Http\Controllers\Admin\SettingsController::class,'edit'])->name('settings.edit');
-    Route::put('/settings',[App\Http\Controllers\Admin\SettingsController::class,'update'])->name('settings.update');
+Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+
+// Halaman banding dapat diakses oleh user ter-ban/ter-suspend maupun user yang login
+Route::prefix('appeals')->name('appeals.')->group(function () {
+    Route::get('/', [BanAppealController::class, 'index'])->name('index');
+    Route::post('/verify', [BanAppealController::class, 'verifyAccount'])->name('verify');
+    Route::post('/', [BanAppealController::class, 'store'])->name('store');
+});
+
+Route::middleware(['auth', 'active.account'])->group(function () {
+    Route::get('/dashboard', [PageController::class, 'dashboard'])->name('dashboard');
+    foreach (['matching', 'friends', 'messages', 'profile', 'settings'] as $page) {
+        Route::get('/'.$page, [PageController::class, 'show'])->defaults('page', $page)->name($page);
+    }
+
+    Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::post('/profile/verification', [VerificationSubmissionController::class, 'store'])->name('verification.submit');
+    Route::get('/profile/verification/{verification}/document/{type}', [VerificationSubmissionController::class, 'document'])->name('verification.document');
+
+    Route::post('/settings', [SettingsController::class, 'update'])->name('settings.update');
+
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::post('/reports', [ReportController::class, 'store'])->name('reports.store');
+    Route::get('/reports/evidences/{evidence}', [ReportController::class, 'evidence'])->name('reports.evidence');
+});
+
+Route::middleware(['auth', 'active.account', 'admin'])->prefix('admin')->name('admin.')->group(function () {
+    Route::get('/', [OverviewController::class, 'index'])->name('overview');
+
+    Route::get('/users', [UserManagementController::class, 'index'])->name('users.index');
+    Route::get('/users/{user}', [UserManagementController::class, 'show'])->name('users.show');
+    Route::patch('/users/{user}/status', [UserManagementController::class, 'status'])->name('users.status');
+    Route::delete('/users/{user}', [UserManagementController::class, 'destroy'])->name('users.destroy');
+
+    Route::get('/verification', [VerificationController::class, 'index'])->name('verification.index');
+    Route::post('/verification/{verification}/approve', [VerificationController::class, 'approve'])->name('verification.approve');
+    Route::post('/verification/{verification}/reject', [VerificationController::class, 'reject'])->name('verification.reject');
+    Route::get('/verification/{verification}/document/{type}', [VerificationController::class, 'document'])->name('verification.document');
+
+    Route::get('/reports', [ModerationController::class, 'index'])->name('reports.index');
+    Route::patch('/reports/{report}', [ModerationController::class, 'update'])->name('reports.update');
+    Route::get('/reports/evidences/{evidence}', [ModerationController::class, 'evidence'])->name('reports.evidence');
+
+    Route::get('/bans', [RestrictionController::class, 'index'])->name('bans.index');
+    Route::post('/bans', [RestrictionController::class, 'store'])->name('bans.store');
+    Route::patch('/bans/{restriction}/lift', [RestrictionController::class, 'lift'])->name('bans.lift');
+    Route::patch('/appeals/{appeal}', [RestrictionController::class, 'appeal'])->name('appeals.update');
+    Route::get('/appeals/{appeal}/evidence', [RestrictionController::class, 'appealEvidence'])->name('appeals.evidence');
+
+    Route::get('/statistics', [StatisticsController::class, 'index'])->name('statistics');
+
+    Route::middleware('admin.permission:settings')->group(function () {
+        Route::get('/settings', [AdminSettingsController::class, 'edit'])->name('settings.edit');
+        Route::put('/settings', [AdminSettingsController::class, 'update'])->name('settings.update');
+    });
 });

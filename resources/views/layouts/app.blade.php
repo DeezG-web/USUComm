@@ -24,10 +24,17 @@
         <nav class="side-nav" aria-label="Navigasi personal">
             <small>PERSONAL</small>
             <a class="{{ request()->is('profile')?'active':'' }}" href="/profile"><b>◉</b><span>Profil Saya</span></a>
+            <a class="{{ request()->is('reports*')?'active':'' }}" href="{{ route('reports.index') }}"><b>⚑</b><span>Laporan</span></a>
             <a class="{{ request()->is('settings')?'active':'' }}" href="/settings"><b>⚙</b><span>Pengaturan</span></a>
         </nav>
         <div class="side-user">
-            <span class="side-avatar">{{ strtoupper(substr(auth()->user()->name,0,1)) }}</span>
+            <span class="side-avatar" style="overflow:hidden">
+                @if(auth()->user()->avatar)
+                    <img src="{{ asset('storage/'.auth()->user()->avatar) }}" alt="{{ auth()->user()->name }}" style="width:100%;height:100%;object-fit:cover">
+                @else
+                    {{ strtoupper(substr(auth()->user()->name,0,1)) }}
+                @endif
+            </span>
             <div><strong>{{ auth()->user()->name }}</strong><small>{{ auth()->user()->nim }}</small></div>
             <form method="POST" action="/logout">@csrf<button aria-label="Keluar">↗</button></form>
         </div>

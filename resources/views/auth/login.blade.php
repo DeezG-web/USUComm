@@ -70,5 +70,9 @@
         Belum punya akun?
         <a href="{{ route('register') }}">Daftar sekarang</a>
     </p>
+    <p class="auth-switch" style="margin-top:6px">
+        Akun dibatasi atau diblokir?
+        <a href="{{ route('appeals.index') }}">Ajukan banding</a>
+    </p>
     <p class="auth-note">Ruang aman untuk mahasiswa Universitas Sumatera Utara.</p>
 @endsection
