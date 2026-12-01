@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Report;
 use App\Models\ReportEvidence;
+use App\Models\SystemSetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -26,7 +27,9 @@ class ModerationController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        return view('admin.reports.index', compact('reports'));
+        $categories = SystemSetting::moderationCategories();
+
+        return view('admin.reports.index', compact('reports', 'categories'));
     }
 
     public function update(Request $request, Report $report)

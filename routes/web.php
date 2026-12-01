@@ -16,13 +16,15 @@ use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\VerificationSubmissionController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', fn () => auth()->check() ? redirect('/dashboard') : view('landing'));
+Route::get('/', fn () => auth()->check()
+    ? redirect(auth()->user()->isAdmin() ? '/admin' : '/dashboard')
+    : view('landing'));
 
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'loginForm'])->name('login');
-    Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::get('/register', [AuthController::class, 'registerForm'])->name('register');
-    Route::post('/register', [AuthController::class, 'register']);
+    Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
@@ -30,8 +32,8 @@ Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->n
 // Halaman banding dapat diakses oleh user ter-ban/ter-suspend maupun user yang login
 Route::prefix('appeals')->name('appeals.')->group(function () {
     Route::get('/', [BanAppealController::class, 'index'])->name('index');
-    Route::post('/verify', [BanAppealController::class, 'verifyAccount'])->name('verify');
-    Route::post('/', [BanAppealController::class, 'store'])->name('store');
+    Route::post('/verify', [BanAppealController::class, 'verifyAccount'])->middleware('throttle:10,1')->name('verify');
+    Route::post('/', [BanAppealController::class, 'store'])->middleware('throttle:10,1')->name('store');
 });
 
 Route::middleware(['auth', 'active.account'])->group(function () {

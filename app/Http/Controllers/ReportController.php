@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Report;
 use App\Models\ReportEvidence;
+use App\Models\SystemSetting;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class ReportController extends Controller
 {
@@ -26,15 +28,18 @@ class ReportController extends Controller
 
         $prefillUserId = $request->integer('user_id') ?: null;
         $prefillMatchId = $request->integer('match_id') ?: null;
+        $categories = SystemSetting::moderationCategories();
 
-        return view('pages.reports', compact('targets', 'reports', 'prefillUserId', 'prefillMatchId'));
+        return view('pages.reports', compact('targets', 'reports', 'prefillUserId', 'prefillMatchId', 'categories'));
     }
 
     public function store(Request $request)
     {
+        $categories = SystemSetting::moderationCategories();
+
         $data = $request->validate([
             'reported_user_id' => 'required|exists:users,id',
-            'category' => 'required|in:Harassment,Inappropriate Profile,Spam,Impersonation,Abusive Language,Other',
+            'category' => ['required', Rule::in($categories)],
             'priority' => 'nullable|in:low,medium,high,critical',
             'description' => 'required|string|min:10|max:2000',
             'match_id' => 'nullable|exists:matches,id',

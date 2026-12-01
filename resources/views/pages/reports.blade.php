@@ -64,7 +64,7 @@
             <div class="profile-form-grid">
                 <label>Kategori
                     <select name="category" style="height:42px;border:1px solid var(--border);border-radius:9px;background:#fbfcf8;color:var(--heading);padding:0 11px" required>
-                        @foreach(['Harassment','Inappropriate Profile','Spam','Impersonation','Abusive Language','Other'] as $category)
+                        @foreach($categories as $category)
                             <option value="{{ $category }}" @selected(old('category') === $category)>{{ $category }}</option>
                         @endforeach
                     </select>
