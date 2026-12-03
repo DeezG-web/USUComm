@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BanAppealController;
 use App\Http\Controllers\PageController;
+use App\Http\Controllers\PeerController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SettingsController;
@@ -51,6 +52,15 @@ Route::middleware(['auth', 'active.account'])->group(function () {
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::post('/reports', [ReportController::class, 'store'])->name('reports.store');
     Route::get('/reports/evidences/{evidence}', [ReportController::class, 'evidence'])->name('reports.evidence');
+
+    Route::prefix('p2p')->name('p2p.')->group(function () {
+        Route::post('/register', [PeerController::class, 'register'])->name('register');
+        Route::post('/heartbeat', [PeerController::class, 'heartbeat'])->name('heartbeat');
+        Route::get('/peers', [PeerController::class, 'peers'])->name('peers');
+        Route::post('/add-peer', [PeerController::class, 'addPeer'])->name('add-peer');
+        Route::get('/random-match', [PeerController::class, 'randomMatch'])->name('random-match');
+        Route::post('/remove', [PeerController::class, 'remove'])->name('remove');
+    });
 });
 
 Route::middleware(['auth', 'active.account', 'admin'])->prefix('admin')->name('admin.')->group(function () {

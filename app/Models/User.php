@@ -162,4 +162,14 @@ class User extends Authenticatable
     {
         return $this->hasMany(ActivityLog::class);
     }
+
+    public function activePeer()
+    {
+        return $this->hasOne(ActivePeer::class);
+    }
+
+    public function savedPeers()
+    {
+        return $this->hasMany(SavedPeer::class, 'user_id');
+    }
 }
