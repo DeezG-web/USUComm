@@ -1,5 +1,5 @@
 /**
- * USUComm Peer-to-Peer Core (PeerJS + Laravel Signaling Directory)
+ * USUComm Peer-to-Peer Core (PeerJS NIM-based ID + Verified Friendships + Auto-Requeue on Skip)
  * Single-Page 3-State UI Transition: lobby -> searching -> connected
  * No chat messages or files are ever sent to or stored on the Laravel server.
  */
@@ -21,12 +21,13 @@
     }
 
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+    const authUser = window.AUTH_USER || {};
 
     const config = {
-        userId: Number(appRoot.dataset.userId || 0),
-        userName: appRoot.dataset.userName || 'Mahasiswa USU',
-        userNim: appRoot.dataset.userNim || '',
-        userFaculty: appRoot.dataset.userFaculty || '',
+        userId: Number(authUser.id || appRoot.dataset.userId || 0),
+        userName: authUser.name || appRoot.dataset.userName || 'Mahasiswa USU',
+        userNim: String(authUser.nim || appRoot.dataset.userNim || '').trim(),
+        userFaculty: authUser.faculty || appRoot.dataset.userFaculty || '',
         showName: appRoot.dataset.showName === '1',
         showNim: appRoot.dataset.showNim === '1',
         urls: {
@@ -36,6 +37,11 @@
             addPeer: appRoot.dataset.urlAddPeer || '/p2p/add-peer',
             randomMatch: appRoot.dataset.urlRandomMatch || '/p2p/random-match',
             remove: appRoot.dataset.urlRemove || '/p2p/remove',
+            usersSearch: appRoot.dataset.urlUsersSearch || '/p2p/users/search',
+            friendRequest: appRoot.dataset.urlFriendRequest || '/p2p/friend-request',
+            friends: appRoot.dataset.urlFriends || '/p2p/friends',
+            friendRespond: appRoot.dataset.urlFriendRespond || '/p2p/friend-respond',
+            messages: appRoot.dataset.urlMessages || '/messages',
         },
         iceServers: (() => {
             try {
@@ -86,7 +92,7 @@
         remotePeerName: document.getElementById('remote-peer-name'),
         remotePeerMeta: document.getElementById('remote-peer-meta'),
         connectionModeLabel: document.getElementById('connection-mode-label'),
-        btnSaveConnectedPeer: document.getElementById('btn-save-connected-peer'),
+        btnAddFriendConnected: document.getElementById('btn-add-friend-connected'),
         remoteVideo: document.getElementById('remote-video'),
         remoteVideoFallback: document.getElementById('remote-video-fallback'),
         remoteFallbackText: document.getElementById('remote-fallback-text'),
@@ -113,6 +119,7 @@
     // Runtime state
     let peer = null;
     let myPeerId = null;
+    let unavailableIdRetryCount = 0;
     let currentState = 'lobby'; // 'lobby' | 'searching' | 'connected'
 
     let localStream = null;
@@ -127,6 +134,7 @@
     let remotePeerInfo = null;
 
     let isConnecting = false;
+    let isSkippedByRemote = false;
     let pendingTargetPeerId = null;
     let searchSessionToken = 0;
     let isPollingMatch = false;
@@ -190,6 +198,7 @@
             userId: config.userId,
             name: getLocalDisplayName(),
             nim: config.showNim ? config.userNim : '',
+            peerNim: config.userNim,
             faculty: config.userFaculty || '',
         };
     }
@@ -337,7 +346,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // 2. Edge Case (a): Safe Local Media Acquisition (Video+Audio -> Audio -> Null)
+    // 2. Safe Local Media Acquisition (Video+Audio -> Audio -> Null)
     // -------------------------------------------------------------------------
 
     async function getSafeLocalStream() {
@@ -363,7 +372,6 @@
                 return null;
             }
 
-            // Tingkat 1: Coba Video + Audio
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
                 localStream = stream;
@@ -372,8 +380,7 @@
                 isCamOff = false;
                 updateMediaControlButtons();
                 return localStream;
-            } catch (videoAudioError) {
-                // Tingkat 2: Jika gagal, coba Audio saja
+            } catch (_) {
                 try {
                     const audioStream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
                     localStream = audioStream;
@@ -386,8 +393,7 @@
                     );
                     updateMediaControlButtons();
                     return localStream;
-                } catch (audioOnlyError) {
-                    // Tingkat 3: Tetap gagal -> localStream = null, lanjutkan mode chat teks/file
+                } catch (_) {
                     localStream = null;
                     mediaMode = 'text-only';
                     isMicMuted = true;
@@ -435,21 +441,17 @@
         if (els.btnToggleMic) {
             els.btnToggleMic.disabled = !hasAudio;
             els.btnToggleMic.classList.toggle('is-muted', hasAudio && isMicMuted);
-            if (!hasAudio) {
-                els.btnToggleMic.textContent = '🎙 Mic Tidak Tersedia';
-            } else {
-                els.btnToggleMic.textContent = isMicMuted ? '🔇 Unmute Mic' : '🎙 Mute Mic';
-            }
+            els.btnToggleMic.textContent = !hasAudio
+                ? '🎙 Mic Tidak Tersedia'
+                : (isMicMuted ? '🔇 Unmute Mic' : '🎙 Mute Mic');
         }
 
         if (els.btnToggleCam) {
             els.btnToggleCam.disabled = !hasVideo;
             els.btnToggleCam.classList.toggle('is-muted', hasVideo && isCamOff);
-            if (!hasVideo) {
-                els.btnToggleCam.textContent = '📷 Kamera Tidak Tersedia';
-            } else {
-                els.btnToggleCam.textContent = isCamOff ? '🚫 Nyalakan Kamera' : '📷 Matikan Kamera';
-            }
+            els.btnToggleCam.textContent = !hasVideo
+                ? '📷 Kamera Tidak Tersedia'
+                : (isCamOff ? '🚫 Nyalakan Kamera' : '📷 Matikan Kamera');
         }
 
         if (els.connectionModeLabel) {
@@ -489,7 +491,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // 3. Backend Peer Directory (Register, Heartbeat, Peers, Add Peer, Remove)
+    // 3. Backend Peer Directory & Verified Friendships
     // -------------------------------------------------------------------------
 
     async function registerPeerOnServer(peerId) {
@@ -543,9 +545,7 @@
             formData.append('_token', csrfToken);
             formData.append('peer_id', myPeerId);
             navigator.sendBeacon(config.urls.remove, formData);
-        } catch (_) {
-            // Ignore unload failures
-        }
+        } catch (_) {}
     }
 
     async function fetchPeers() {
@@ -558,9 +558,7 @@
 
             renderOnlinePeers(cachedOnlinePeers);
             renderSavedPeers(cachedSavedPeers);
-        } catch (_) {
-            // Keep existing list on transient network error
-        }
+        } catch (_) {}
     }
 
     function renderOnlinePeers(peers) {
@@ -595,17 +593,22 @@
             statusTag.textContent = item.status === 'available' ? 'Tersedia' : 'Sibuk';
             nameRow.appendChild(statusTag);
 
-            if (item.is_saved) {
-                const savedTag = document.createElement('span');
-                savedTag.className = 'p2p-tag saved';
-                savedTag.textContent = '★ Tersimpan';
-                nameRow.appendChild(savedTag);
+            if (item.relationship_status === 'accepted') {
+                const friendTag = document.createElement('span');
+                friendTag.className = 'p2p-tag saved';
+                friendTag.textContent = '✓ Teman';
+                nameRow.appendChild(friendTag);
+            } else if (item.relationship_status === 'pending_sent') {
+                const pendingTag = document.createElement('span');
+                pendingTag.className = 'p2p-tag busy';
+                pendingTag.textContent = 'Menunggu Verifikasi';
+                nameRow.appendChild(pendingTag);
             }
 
             const sub = document.createElement('div');
             sub.className = 'p2p-peer-sub';
-            const metaParts = [item.faculty, item.nim].filter(Boolean);
-            sub.textContent = metaParts.length > 0 ? `${metaParts.join(' · ')} · ${item.peer_id}` : item.peer_id;
+            const metaParts = [item.faculty, item.nim || item.peer_id].filter(Boolean);
+            sub.textContent = metaParts.join(' · ');
 
             info.appendChild(nameRow);
             info.appendChild(sub);
@@ -613,13 +616,20 @@
             const actions = document.createElement('div');
             actions.className = 'p2p-peer-actions';
 
-            if (!item.is_saved) {
-                const btnSave = document.createElement('button');
-                btnSave.type = 'button';
-                btnSave.className = 'outline-btn';
-                btnSave.textContent = '+ Simpan';
-                btnSave.addEventListener('click', () => quickSavePeer(item.peer_id, btnSave));
-                actions.appendChild(btnSave);
+            if (!item.relationship_status || item.relationship_status === 'none') {
+                const btnAdd = document.createElement('button');
+                btnAdd.type = 'button';
+                btnAdd.className = 'outline-btn';
+                btnAdd.textContent = '+ Add Friend';
+                btnAdd.addEventListener('click', () => sendFriendRequestByNim(item.nim || item.peer_id, btnAdd));
+                actions.appendChild(btnAdd);
+            } else if (item.relationship_status === 'pending_received') {
+                const btnAcc = document.createElement('button');
+                btnAcc.type = 'button';
+                btnAcc.className = 'secondary-btn';
+                btnAcc.textContent = '✓ Terima';
+                btnAcc.addEventListener('click', () => acceptIncomingFriendRequest(item.friendship_id, item.nim || item.peer_id, btnAcc));
+                actions.appendChild(btnAcc);
             }
 
             const btnConnect = document.createElement('button');
@@ -644,7 +654,7 @@
         if (savedPeers.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'p2p-empty-list';
-            empty.textContent = 'Belum ada peer tersimpan. Gunakan form "Tambah Peer Manual" atau tombol "+ Simpan".';
+            empty.textContent = 'Belum ada teman terverifikasi. Kirim permintaan pertemanan atau kelola di halaman Teman.';
             els.savedPeersList.appendChild(empty);
             return;
         }
@@ -666,7 +676,7 @@
             const statusTag = document.createElement('span');
             if (item.is_online) {
                 statusTag.className = `p2p-tag ${item.status === 'available' ? 'available' : 'busy'}`;
-                statusTag.textContent = item.status === 'available' ? 'Online' : 'Sibuk';
+                statusTag.textContent = item.status === 'available' ? 'Online' : 'Online · Sibuk';
             } else {
                 statusTag.className = 'p2p-tag offline';
                 statusTag.textContent = 'Offline';
@@ -676,7 +686,7 @@
             const sub = document.createElement('div');
             sub.className = 'p2p-peer-sub';
             const metaParts = [item.faculty, item.nim].filter(Boolean);
-            sub.textContent = metaParts.join(' · ') || item.email || 'Mahasiswa USU';
+            sub.textContent = metaParts.join(' · ') || 'Mahasiswa USU';
 
             info.appendChild(nameRow);
             info.appendChild(sub);
@@ -684,12 +694,23 @@
             const actions = document.createElement('div');
             actions.className = 'p2p-peer-actions';
 
-            if (item.is_online && item.peer_id) {
+            if (item.nim) {
+                const chatLink = document.createElement('a');
+                chatLink.className = 'secondary-btn';
+                chatLink.style.minHeight = '32px';
+                chatLink.style.padding = '0 10px';
+                chatLink.style.fontSize = '10px';
+                chatLink.href = `${config.urls.messages}?friend=${encodeURIComponent(item.nim)}`;
+                chatLink.textContent = '💬 Chat';
+                actions.appendChild(chatLink);
+            }
+
+            if (item.is_online && item.peer_id && item.status === 'available') {
                 const btnConnect = document.createElement('button');
                 btnConnect.type = 'button';
                 btnConnect.className = 'primary';
-                btnConnect.textContent = 'Hubungkan';
-                btnConnect.disabled = !myPeerId || item.status !== 'available' || isConnecting || currentState === 'connected';
+                btnConnect.textContent = 'Call';
+                btnConnect.disabled = !myPeerId || isConnecting || currentState === 'connected';
                 btnConnect.addEventListener('click', () => connectDirectlyToPeer(item.peer_id, item));
                 actions.appendChild(btnConnect);
             }
@@ -706,33 +727,33 @@
 
         const identifier = els.addPeerInput.value.trim();
         if (!identifier) {
-            showAddPeerFeedback('Masukkan Peer ID, email, NIM, atau nama pengguna terlebih dahulu.', true);
+            showAddPeerFeedback('Masukkan NIM atau nama pengguna terlebih dahulu.', true);
             return;
         }
 
         els.btnAddPeer.disabled = true;
-        els.btnAddPeer.textContent = 'Menyimpan...';
+        els.btnAddPeer.textContent = 'Mengirim...';
         showAddPeerFeedback('', false);
 
         try {
-            const res = await apiRequest(config.urls.addPeer, {
+            const res = await apiRequest(config.urls.friendRequest, {
                 method: 'POST',
-                body: { identifier },
+                body: { identifier, nim: identifier },
             });
 
             if (res.ok && res.data?.ok) {
                 els.addPeerInput.value = '';
-                showAddPeerFeedback(res.data.message || 'Peer berhasil disimpan.', false);
-                showNotification(res.data.message || 'Peer berhasil ditambahkan.', 'success');
+                showAddPeerFeedback(res.data.message || 'Permintaan pertemanan dikirim.', false);
+                showNotification(res.data.message || 'Permintaan pertemanan dikirim.', 'success');
                 await fetchPeers();
             } else {
-                showAddPeerFeedback(res.data?.message || 'Gagal menambahkan peer.', true);
+                showAddPeerFeedback(res.data?.message || 'Gagal mengirim permintaan pertemanan.', true);
             }
         } catch (_) {
-            showAddPeerFeedback('Terjadi kesalahan jaringan saat menyimpan peer.', true);
+            showAddPeerFeedback('Terjadi kesalahan jaringan saat mengirim permintaan pertemanan.', true);
         } finally {
             els.btnAddPeer.disabled = false;
-            els.btnAddPeer.textContent = '+ Tambah Peer';
+            els.btnAddPeer.textContent = '+ Add Friend';
         }
     }
 
@@ -747,40 +768,45 @@
         els.addPeerFeedback.className = `p2p-form-feedback ${isError ? 'error' : 'success'}`;
     }
 
-    async function quickSavePeer(peerId, buttonEl = null) {
-        if (!peerId) return;
+    async function sendFriendRequestByNim(targetNim, buttonEl = null) {
+        if (!targetNim) return;
         const originalText = buttonEl ? buttonEl.textContent : '';
         if (buttonEl) {
             buttonEl.disabled = true;
-            buttonEl.textContent = 'Menyimpan...';
+            buttonEl.textContent = 'Mengirim...';
         }
 
         try {
-            const res = await apiRequest(config.urls.addPeer, {
+            const res = await apiRequest(config.urls.friendRequest, {
                 method: 'POST',
-                body: { peer_id: peerId },
+                body: { nim: targetNim },
             });
 
             if (res.ok && res.data?.ok) {
-                showNotification(res.data.message || 'Peer tersimpan.', 'success');
-                if (buttonEl) {
-                    buttonEl.textContent = '★ Tersimpan';
+                const relStatus = res.data.relationship_status || 'pending_sent';
+                showNotification(res.data.message || 'Permintaan pertemanan dikirim.', 'success');
+
+                if (remotePeerInfo && (remotePeerInfo.nim === targetNim || remotePeerInfo.peer_id === targetNim)) {
+                    remotePeerInfo.relationship_status = relStatus;
+                    remotePeerInfo.friendship_id = res.data.friendship_id || null;
+                    updateConnectedFriendButton();
+                }
+
+                if (buttonEl && buttonEl !== els.btnAddFriendConnected) {
+                    buttonEl.textContent = relStatus === 'accepted' ? '✓ Berteman' : 'Menunggu Verifikasi';
                     buttonEl.disabled = true;
                 }
-                if (remotePeerInfo && currentConn && currentConn.peer === peerId) {
-                    remotePeerInfo.is_saved = true;
-                    updateConnectedPeerHeader();
-                }
+
                 fetchPeers();
             } else {
-                showNotification(res.data?.message || 'Gagal menyimpan peer.', 'error');
+                showNotification(res.data?.message || 'Gagal mengirim permintaan pertemanan.', 'error');
                 if (buttonEl) {
                     buttonEl.disabled = false;
                     buttonEl.textContent = originalText;
                 }
             }
         } catch (_) {
-            showNotification('Gagal menyimpan peer karena gangguan jaringan.', 'error');
+            showNotification('Gagal menghubungi server saat mengirim permintaan pertemanan.', 'error');
             if (buttonEl) {
                 buttonEl.disabled = false;
                 buttonEl.textContent = originalText;
@@ -788,8 +814,108 @@
         }
     }
 
+    async function acceptIncomingFriendRequest(friendshipId, targetNim, buttonEl = null) {
+        if (buttonEl) {
+            buttonEl.disabled = true;
+            buttonEl.textContent = 'Memproses...';
+        }
+
+        try {
+            const res = await apiRequest(config.urls.friendRespond, {
+                method: 'POST',
+                body: {
+                    friendship_id: friendshipId || undefined,
+                    nim: targetNim || undefined,
+                    status: 'accepted',
+                },
+            });
+
+            if (res.ok && res.data?.ok) {
+                showNotification(res.data.message || 'Permintaan pertemanan diterima!', 'success');
+                if (remotePeerInfo && (remotePeerInfo.nim === targetNim || remotePeerInfo.peer_id === targetNim)) {
+                    remotePeerInfo.relationship_status = 'accepted';
+                    updateConnectedFriendButton();
+                }
+                fetchPeers();
+            } else {
+                showNotification(res.data?.message || 'Gagal memproses permintaan pertemanan.', 'error');
+                if (buttonEl) {
+                    buttonEl.disabled = false;
+                    buttonEl.textContent = '✓ Terima';
+                }
+            }
+        } catch (_) {
+            showNotification('Gangguan jaringan saat memverifikasi pertemanan.', 'error');
+            if (buttonEl) {
+                buttonEl.disabled = false;
+                buttonEl.textContent = '✓ Terima';
+            }
+        }
+    }
+
+    async function checkRemoteFriendshipStatus(remoteNim) {
+        if (!remoteNim) {
+            updateConnectedFriendButton();
+            return;
+        }
+
+        try {
+            const url = `${config.urls.usersSearch}?q=${encodeURIComponent(remoteNim)}`;
+            const res = await apiRequest(url, { method: 'GET' });
+            if (!res.ok || !Array.isArray(res.data?.users)) return;
+
+            const exact = res.data.users.find(
+                (u) => String(u.nim || '').toLowerCase() === String(remoteNim).toLowerCase()
+            );
+
+            if (exact && remotePeerInfo && (remotePeerInfo.peer_id === remoteNim || remotePeerInfo.nim === remoteNim)) {
+                remotePeerInfo.user_id = exact.user_id || remotePeerInfo.user_id;
+                remotePeerInfo.nim = exact.nim || remoteNim;
+                remotePeerInfo.relationship_status = exact.relationship_status || 'none';
+                remotePeerInfo.friendship_id = exact.friendship_id || null;
+                if (!remotePeerInfo.faculty && exact.faculty) {
+                    remotePeerInfo.faculty = exact.faculty;
+                }
+                updateConnectedPeerHeader();
+            }
+        } catch (_) {}
+    }
+
+    function updateConnectedFriendButton() {
+        const btn = els.btnAddFriendConnected;
+        if (!btn) return;
+
+        const remoteNim = remotePeerInfo?.nim || remotePeerInfo?.peer_id || currentConn?.peer || '';
+        const relStatus = remotePeerInfo?.relationship_status || 'none';
+
+        if (!remoteNim) {
+            btn.disabled = true;
+            btn.className = 'secondary-btn';
+            btn.textContent = '+ Add Friend';
+            return;
+        }
+
+        if (relStatus === 'accepted') {
+            btn.disabled = true;
+            btn.className = 'secondary-btn';
+            btn.textContent = '✓ Berteman';
+        } else if (relStatus === 'pending_sent') {
+            btn.disabled = true;
+            btn.className = 'secondary-btn';
+            btn.textContent = 'Menunggu Verifikasi';
+        } else if (relStatus === 'pending_received') {
+            btn.disabled = false;
+            btn.className = 'primary';
+            btn.textContent = '✓ Terima Pertemanan';
+        } else {
+            btn.disabled = false;
+            btn.className = 'primary';
+            btn.textContent = '+ Add Friend';
+        }
+    }
+
     // -------------------------------------------------------------------------
-    // 4. PeerJS Initialization & Event Listeners
+    // 4. PeerJS Initialization (Using NIM as Peer ID + unavailable-id Handling)
     // -------------------------------------------------------------------------
 
     function initPeerJS() {
@@ -799,20 +925,36 @@
             return;
         }
 
+        if (!config.userNim) {
+            setPeerBadge('offline', 'NIM Belum Diatur');
+            if (els.myPeerId) els.myPeerId.textContent = 'NIM tidak ditemukan';
+            showNotification(
+                'NIM belum tersedia pada profil akun Anda. Silakan lengkapi NIM di halaman Profil Saya terlebih dahulu.',
+                'error',
+                0
+            );
+            return;
+        }
+
         setPeerBadge('connecting', 'Menghubungkan PeerJS...');
+        if (els.myPeerId) els.myPeerId.textContent = config.userNim;
 
         const peerOptions = config.iceServers.length > 0
             ? { config: { iceServers: config.iceServers } }
             : undefined;
 
-        peer = peerOptions ? new window.Peer(undefined, peerOptions) : new window.Peer();
+        peer = peerOptions
+            ? new window.Peer(config.userNim, peerOptions)
+            : new window.Peer(config.userNim);
 
         peer.on('open', async (id) => {
             myPeerId = id;
+            unavailableIdRetryCount = 0;
+
             if (els.myPeerId) els.myPeerId.textContent = id;
             if (els.btnCopyPeerId) els.btnCopyPeerId.disabled = false;
             if (els.btnRandomMatch) els.btnRandomMatch.disabled = false;
-            if (els.matchStatus) els.matchStatus.textContent = 'PeerJS terhubung. Siap memulai koneksi P2P!';
+            if (els.matchStatus) els.matchStatus.textContent = 'PeerJS terhubung dengan NIM kamu. Siap memulai koneksi P2P!';
 
             setPeerBadge('online', 'PeerJS Online');
 
@@ -848,6 +990,35 @@
         peer.on('error', (err) => {
             const errType = err?.type || 'unknown';
 
+            // Spec 1: Tangani unavailable-id khusus jika akun/NIM sedang aktif di tab lain
+            if (errType === 'unavailable-id') {
+                // Beri 1 kesempatan retry singkat (1 detik) untuk transisi perpindahan halaman dari /messages -> /matching
+                if (!myPeerId && unavailableIdRetryCount < 1) {
+                    unavailableIdRetryCount += 1;
+                    setPeerBadge('connecting', 'Mengecek sesi NIM...');
+                    try {
+                        peer.destroy();
+                    } catch (_) {}
+                    setTimeout(() => {
+                        initPeerJS();
+                    }, 1000);
+                    return;
+                }
+
+                myPeerId = null;
+                setPeerBadge('offline', 'NIM Aktif di Tab Lain');
+                if (els.btnRandomMatch) els.btnRandomMatch.disabled = true;
+                if (els.matchStatus) {
+                    els.matchStatus.textContent = 'Akun ini sedang aktif di tab atau perangkat lain.';
+                }
+                showNotification(
+                    `Peringatan: Akun dengan NIM ${config.userNim} sedang aktif di tab atau perangkat lain. Tutup tab lain terlebih dahulu lalu muat ulang halaman ini.`,
+                    'warning',
+                    0
+                );
+                return;
+            }
+
             if (errType === 'peer-unavailable') {
                 if (isConnecting || pendingTargetPeerId) {
                     clearGhostWatchdog();
@@ -879,7 +1050,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // 5. Edge Case (b): Random Match Search (Poll 3s, Max Timeout 15s)
+    // 5. Random Match Search (Poll 3s, Max Timeout 15s)
     // -------------------------------------------------------------------------
 
     function clearSearchTimers() {
@@ -898,12 +1069,12 @@
         isPollingMatch = false;
     }
 
-    async function startRandomMatch(excludePeerId = null) {
+    async function startRandomSearch(excludePeerId = null, customStatusText = null) {
         if (!myPeerId || !peer) {
             showNotification('Peer ID belum siap. Tunggu beberapa saat lalu coba lagi.', 'warning');
             return;
         }
-        if (currentState === 'connected') {
+        if (currentConn && currentConn.open) {
             return;
         }
 
@@ -914,7 +1085,7 @@
         let remainingSeconds = Math.ceil(SEARCH_MAX_TIMEOUT_MS / 1000);
 
         if (els.searchingStatus) {
-            els.searchingStatus.textContent = 'Mencari peer yang tersedia...';
+            els.searchingStatus.textContent = customStatusText || 'Mencari peer yang tersedia...';
         }
         if (els.searchingCountdown) {
             els.searchingCountdown.textContent = String(remainingSeconds);
@@ -925,7 +1096,6 @@
         // Ambil stream lokal secara aman untuk preview kamera di #searching-state
         await getSafeLocalStream();
 
-        // Guard jika user menekan Batal atau sudah menerima koneksi masuk saat prompt izin kamera terbuka
         if (myToken !== searchSessionToken || currentState !== 'searching') {
             if (currentState === 'lobby') {
                 stopLocalStream();
@@ -935,7 +1105,6 @@
 
         attachLocalStreamToElement(els.previewVideo, els.previewFallback, els.previewFallbackText);
 
-        // Hitung mundur visual 15 detik
         searchCountdownInterval = setInterval(() => {
             remainingSeconds = Math.max(0, remainingSeconds - 1);
             if (els.searchingCountdown) {
@@ -943,7 +1112,6 @@
             }
         }, 1000);
 
-        // Timeout maksimal 15 detik
         searchTimeoutTimer = setTimeout(() => {
             if (myToken !== searchSessionToken || currentState !== 'searching') return;
             cancelSearch(
@@ -981,13 +1149,13 @@
             }
         };
 
-        // Poll segera, lalu ulangi setiap 3 detik
         pollOnce();
         searchPollInterval = setInterval(pollOnce, SEARCH_POLL_INTERVAL_MS);
     }
 
     function cancelSearch(message = 'Pencarian dibatalkan.', notifType = 'info') {
         searchSessionToken += 1;
+        isSkippedByRemote = false;
         clearSearchTimers();
         clearGhostWatchdog();
         closeConnectionsSilently();
@@ -1003,7 +1171,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // 6. Edge Case (c): Outgoing & Incoming Connection + Ghost Peer Watchdog (6s)
+    // 6. Outgoing & Incoming Connection + Ghost Peer Watchdog (6s)
     // -------------------------------------------------------------------------
 
     function clearGhostWatchdog() {
@@ -1032,7 +1200,7 @@
         let remainingSeconds = Math.ceil(GHOST_WATCHDOG_MS / 1000);
 
         if (els.searchingStatus) {
-            els.searchingStatus.textContent = `Menghubungi ${peerInfo?.name || 'peer'}...`;
+            els.searchingStatus.textContent = `Menghubungi ${peerInfo?.name || targetPeerId}...`;
         }
         if (els.searchingCountdown) {
             els.searchingCountdown.textContent = String(remainingSeconds);
@@ -1067,11 +1235,18 @@
 
         clearGhostWatchdog();
         isConnecting = true;
+        isSkippedByRemote = false;
         pendingTargetPeerId = targetPeerId;
-        remotePeerInfo = peerInfo ? { ...peerInfo } : {
+
+        const knownPeer = findKnownPeerByPeerId(targetPeerId);
+        remotePeerInfo = {
             peer_id: targetPeerId,
-            name: 'Mahasiswa USU',
-            is_saved: isPeerSavedByPeerId(targetPeerId),
+            user_id: peerInfo?.user_id || knownPeer?.user_id || null,
+            name: peerInfo?.name || knownPeer?.name || 'Mahasiswa USU',
+            nim: peerInfo?.nim || knownPeer?.nim || targetPeerId,
+            faculty: peerInfo?.faculty || knownPeer?.faculty || '',
+            relationship_status: peerInfo?.relationship_status || knownPeer?.relationship_status || 'none',
+            friendship_id: peerInfo?.friendship_id || knownPeer?.friendship_id || null,
         };
 
         let conn;
@@ -1091,7 +1266,7 @@
 
         currentConn = conn;
 
-        // Edge Case (c): Ghost Peer Watchdog (6 detik)
+        // Ghost Peer Watchdog (6 detik)
         ghostWatchdogTimer = setTimeout(() => {
             if (conn !== currentConn) return;
             if (!conn.open) {
@@ -1116,7 +1291,7 @@
     function handleIncomingDataConnection(incomingConn) {
         const remoteId = incomingConn.peer;
 
-        // Jika sudah terhubung dengan peer LAIN, tolak dengan sinyal busy
+        // Tolak jika sudah terhubung dengan peer lain
         if (currentState === 'connected' && currentConn && currentConn.open && currentConn.peer !== remoteId) {
             incomingConn.on('open', () => {
                 try {
@@ -1131,10 +1306,9 @@
             return;
         }
 
-        // Tangani glare (kedua sisi saling memanggil di saat bersamaan)
+        // Glare tie-breaker saat kedua pihak saling memanggil bersamaan
         if (isConnecting && pendingTargetPeerId === remoteId && currentConn && currentConn !== incomingConn) {
             if (myPeerId && myPeerId < remoteId) {
-                // Pertahankan koneksi keluar kita, tutup duplikat masuk
                 incomingConn.on('open', () => {
                     try {
                         incomingConn.close();
@@ -1142,7 +1316,6 @@
                 });
                 return;
             }
-            // Terima koneksi masuk, batalkan koneksi keluar kita
             clearGhostWatchdog();
             const outgoing = currentConn;
             currentConn = null;
@@ -1156,6 +1329,7 @@
         clearGhostWatchdog();
 
         isConnecting = true;
+        isSkippedByRemote = false;
         pendingTargetPeerId = remoteId;
         currentConn = incomingConn;
 
@@ -1165,12 +1339,13 @@
             peer_id: remoteId,
             user_id: meta.userId || knownPeer?.user_id || null,
             name: meta.name || knownPeer?.name || 'Mahasiswa USU',
-            nim: meta.nim || '',
+            nim: meta.peerNim || meta.nim || knownPeer?.nim || remoteId,
+            displayNim: meta.nim || '',
             faculty: meta.faculty || knownPeer?.faculty || '',
-            is_saved: Boolean(knownPeer?.is_saved || isPeerSavedByPeerId(remoteId)),
+            relationship_status: knownPeer?.relationship_status || 'none',
+            friendship_id: knownPeer?.friendship_id || null,
         };
 
-        // Watchdog 6 detik juga untuk handshake masuk yang tidak kunjung terbuka
         ghostWatchdogTimer = setTimeout(() => {
             if (incomingConn !== currentConn) return;
             if (!incomingConn.open) {
@@ -1195,14 +1370,13 @@
             clearGhostWatchdog();
             clearSearchTimers();
             isConnecting = false;
+            isSkippedByRemote = false;
             pendingTargetPeerId = null;
 
-            // Pastikan stream lokal sudah dicoba (aman dengan fallback ke null)
             if (!localStream && mediaMode === 'none') {
                 await getSafeLocalStream();
             }
 
-            // Re-check setelah await getSafeLocalStream()
             if (conn !== currentConn || !conn.open) {
                 if (currentState === 'lobby') stopLocalStream();
                 return;
@@ -1212,9 +1386,11 @@
             updateConnectedPeerHeader();
             switchUIState('connected');
 
+            // Cek status pertemanan dengan NIM lawan secara real-time
+            checkRemoteFriendshipStatus(remotePeerInfo?.nim || conn.peer);
+
             appendSystemMessage('Terhubung secara Peer-to-Peer. Pesan dan file dikirim langsung tanpa disimpan di server.');
 
-            // Kirim handshake metadata lokal
             try {
                 conn.send({
                     type: 'meta',
@@ -1223,10 +1399,8 @@
                 });
             } catch (_) {}
 
-            // Mulai DataChannel ping/watchdog (Edge Case d)
             startDataChannelWatchdog();
 
-            // Jika kita inisiator dan punya MediaStream lokal, mulai panggilan media via peer.call()
             if (isInitiator && localStream && !currentCall) {
                 initiateMediaCall(conn.peer);
             }
@@ -1240,6 +1414,7 @@
 
         conn.on('close', () => {
             if (conn !== currentConn) return;
+            if (isSkippedByRemote) return;
 
             if (isConnecting) {
                 clearGhostWatchdog();
@@ -1259,6 +1434,7 @@
 
         conn.on('error', () => {
             if (conn !== currentConn) return;
+            if (isSkippedByRemote) return;
 
             if (isConnecting) {
                 clearGhostWatchdog();
@@ -1286,7 +1462,6 @@
             currentCall = call;
             setupMediaCallHandlers(call);
         } catch (_) {
-            // Tetap biarkan DataChannel aktif walau media call gagal
             appendSystemMessage('Panggilan video/audio gagal dimulai. Kamu tetap dapat menggunakan chat teks & file.');
         }
     }
@@ -1294,7 +1469,6 @@
     async function handleIncomingMediaCall(incomingCall) {
         const remoteId = incomingCall.peer;
 
-        // Tolak call jika sibuk dengan peer lain
         if (currentState === 'connected' && currentConn && currentConn.open && currentConn.peer !== remoteId) {
             try {
                 incomingCall.close();
@@ -1306,7 +1480,6 @@
             await getSafeLocalStream();
         }
 
-        // Jika sudah ganti peer saat menunggu izin media
         if (currentConn && currentConn.peer !== remoteId) {
             try {
                 incomingCall.close();
@@ -1321,12 +1494,9 @@
             if (localStream) {
                 incomingCall.answer(localStream);
             } else {
-                // Mode chat teks/file tetap bisa menerima stream lawan bicara tanpa mengirim kamera lokal
                 incomingCall.answer();
             }
-        } catch (_) {
-            // Ignore answer error; DataChannel remains active
-        }
+        } catch (_) {}
     }
 
     function setupMediaCallHandlers(call) {
@@ -1340,17 +1510,19 @@
 
         call.on('close', () => {
             if (call !== currentCall) return;
+            if (isSkippedByRemote) return;
             handleRemoteDisconnect('Panggilan media dengan lawan bicara berakhir.');
         });
 
         call.on('error', () => {
             if (call !== currentCall) return;
+            if (isSkippedByRemote) return;
             handleRemoteDisconnect('Terjadi gangguan pada koneksi media lawan bicara.');
         });
     }
 
     // -------------------------------------------------------------------------
-    // 7. Edge Case (d): Sudden Disconnect Detection (Ping 3s, Watchdog > 7s)
+    // 7. Sudden Disconnect Watchdog (Ping 3s, Timeout > 7s)
     // -------------------------------------------------------------------------
 
     function startDataChannelWatchdog() {
@@ -1393,28 +1565,38 @@
         }
     }
 
-    function closeConnectionsSilently() {
+    function closeConnectionsSilently(delayCloseMs = 0) {
         const connToClose = currentConn;
         const callToClose = currentCall;
 
-        // Null-kan referensi terlebih dulu agar event close asinkron tidak memicu handleRemoteDisconnect()
         currentConn = null;
         currentCall = null;
         currentRemoteStream = null;
 
-        if (callToClose) {
-            try {
-                callToClose.close();
-            } catch (_) {}
-        }
-        if (connToClose) {
-            try {
-                connToClose.close();
-            } catch (_) {}
+        const doClose = () => {
+            if (callToClose) {
+                try {
+                    callToClose.close();
+                } catch (_) {}
+            }
+            if (connToClose) {
+                try {
+                    connToClose.close();
+                } catch (_) {}
+            }
+        };
+
+        if (delayCloseMs > 0) {
+            setTimeout(doClose, delayCloseMs);
+        } else {
+            doClose();
         }
     }
 
     function handleRemoteDisconnect(reason = 'Koneksi dengan lawan bicara terputus.') {
+        if (isSkippedByRemote) {
+            return;
+        }
         if (currentState !== 'connected' && !currentConn && !currentCall) {
             return;
         }
@@ -1428,6 +1610,7 @@
         clearChat();
 
         isConnecting = false;
+        isSkippedByRemote = false;
         pendingTargetPeerId = null;
         remotePeerInfo = null;
 
@@ -1440,10 +1623,12 @@
     }
 
     // -------------------------------------------------------------------------
-    // 8. Connected Controls: End Call & Next Peer
+    // 8. Connected Controls: End Call & Next Peer (Spec 5: Auto-Requeue)
     // -------------------------------------------------------------------------
 
     function endCall() {
+        isSkippedByRemote = false;
+
         if (currentConn && currentConn.open) {
             try {
                 currentConn.send({ type: 'bye' });
@@ -1454,7 +1639,7 @@
         clearSearchTimers();
         stopDataChannelWatchdog();
 
-        closeConnectionsSilently();
+        closeConnectionsSilently(100);
         stopLocalStream();
         clearChat();
 
@@ -1470,11 +1655,37 @@
     function nextPeer() {
         const previousPeerId = currentConn ? currentConn.peer : null;
 
+        // Spec 5: Kirim sinyal { type: 'skipped' } dulu sebelum menutup currentConn & currentCall
         if (currentConn && currentConn.open) {
             try {
-                currentConn.send({ type: 'bye' });
+                currentConn.send({ type: 'skipped' });
             } catch (_) {}
         }
+
+        clearGhostWatchdog();
+        clearSearchTimers();
+        stopDataChannelWatchdog();
+
+        // Null-kan ref segera agar event close tidak memicu handleRemoteDisconnect,
+        // lalu tutup koneksi fisik setelah 150ms agar paket 'skipped' terkirim utuh.
+        closeConnectionsSilently(150);
+        clearChat();
+
+        isConnecting = false;
+        isSkippedByRemote = false;
+        pendingTargetPeerId = null;
+        remotePeerInfo = null;
+
+        if (els.remoteVideo) els.remoteVideo.srcObject = null;
+
+        // Langsung masuk antrean pencarian berikutnya
+        startRandomSearch(previousPeerId);
+    }
+
+    function handleSkippedByRemote(skippedPeerId) {
+        // Spec 5: Tandai flag isSkippedByRemote = true, tutup koneksi lama, bersihkan chat,
+        // tampilkan pesan, dan langsung jalankan startRandomSearch() agar tetap di #searching-state.
+        isSkippedByRemote = true;
 
         clearGhostWatchdog();
         clearSearchTimers();
@@ -1489,12 +1700,14 @@
 
         if (els.remoteVideo) els.remoteVideo.srcObject = null;
 
-        // Langsung cari peer baru (mengecualikan peer sebelumnya)
-        startRandomMatch(previousPeerId);
+        const skipMessage = 'Lawan melewati obrolan. Mencari peer berikutnya...';
+        showNotification(skipMessage, 'info');
+
+        startRandomSearch(skippedPeerId, skipMessage);
     }
 
     // -------------------------------------------------------------------------
-    // 9. DataChannel Payload Handling (Text, File, Meta, Ping/Pong, Bye/Busy)
+    // 9. DataChannel Payload Handling
     // -------------------------------------------------------------------------
 
     function handleIncomingDataPayload(conn, data) {
@@ -1517,6 +1730,10 @@
             case 'pong':
                 return;
 
+            case 'skipped':
+                handleSkippedByRemote(conn.peer);
+                return;
+
             case 'bye':
                 handleRemoteDisconnect('Lawan bicara mengakhiri panggilan.');
                 return;
@@ -1536,18 +1753,21 @@
             case 'meta': {
                 const user = data.user || {};
                 const knownPeer = findKnownPeerByPeerId(conn.peer);
+                const resolvedNim = user.peerNim || user.nim || remotePeerInfo?.nim || knownPeer?.nim || conn.peer;
+
                 remotePeerInfo = {
                     peer_id: conn.peer,
                     user_id: user.userId || remotePeerInfo?.user_id || knownPeer?.user_id || null,
                     name: user.name || remotePeerInfo?.name || knownPeer?.name || 'Mahasiswa USU',
-                    nim: user.nim || '',
+                    nim: resolvedNim,
+                    displayNim: user.nim || '',
                     faculty: user.faculty || remotePeerInfo?.faculty || knownPeer?.faculty || '',
-                    is_saved: Boolean(remotePeerInfo?.is_saved || knownPeer?.is_saved || isPeerSavedByPeerId(conn.peer)),
+                    relationship_status: remotePeerInfo?.relationship_status || knownPeer?.relationship_status || 'none',
+                    friendship_id: remotePeerInfo?.friendship_id || knownPeer?.friendship_id || null,
                 };
                 updateConnectedPeerHeader();
+                checkRemoteFriendshipStatus(resolvedNim);
 
-                // Jika lawan bicara tidak punya kamera/mic (text-only), sementara kita punya stream lokal dan belum ada media call,
-                // kita bisa mengirim stream lokal agar lawan tetap bisa melihat/mendengar kita.
                 if (data.hasMedia === false && localStream && !currentCall) {
                     initiateMediaCall(conn.peer);
                 }
@@ -1580,6 +1800,7 @@
     function updateConnectedPeerHeader() {
         const displayName = remotePeerInfo?.name || 'Mahasiswa USU';
         const peerId = remotePeerInfo?.peer_id || (currentConn ? currentConn.peer : '');
+        const visibleNim = remotePeerInfo?.displayNim || remotePeerInfo?.nim || peerId;
 
         if (els.remotePeerName) {
             els.remotePeerName.textContent = displayName;
@@ -1588,22 +1809,14 @@
             els.remoteVideoLabel.textContent = displayName;
         }
         if (els.remotePeerMeta) {
-            const parts = [remotePeerInfo?.faculty, remotePeerInfo?.nim, peerId ? `ID: ${peerId}` : ''].filter(Boolean);
+            const parts = [remotePeerInfo?.faculty, visibleNim ? `NIM: ${visibleNim}` : ''].filter(Boolean);
             els.remotePeerMeta.textContent = parts.join(' · ') || 'Terhubung via PeerJS';
         }
-        if (els.btnSaveConnectedPeer) {
-            if (remotePeerInfo?.is_saved) {
-                els.btnSaveConnectedPeer.textContent = '★ Tersimpan';
-                els.btnSaveConnectedPeer.disabled = true;
-            } else {
-                els.btnSaveConnectedPeer.textContent = '+ Simpan Peer';
-                els.btnSaveConnectedPeer.disabled = !peerId;
-            }
-        }
+        updateConnectedFriendButton();
     }
 
     // -------------------------------------------------------------------------
-    // 10. Chat Teks & Kirim File via DataChannel (Client-Only, Tanpa Server)
+    // 10. Chat Teks & Kirim File via DataChannel (Client-Only)
     // -------------------------------------------------------------------------
 
     async function handleChatSubmit(event) {
@@ -1621,7 +1834,6 @@
             return;
         }
 
-        // Kirim pesan teks jika ada
         if (text) {
             const payload = {
                 type: 'chat',
@@ -1638,7 +1850,6 @@
             }
         }
 
-        // Kirim file jika ada
         if (file) {
             await sendFileViaDataChannel(file);
         }
@@ -1707,7 +1918,6 @@
             } else if (data.fileData instanceof ArrayBuffer || ArrayBuffer.isView(data.fileData)) {
                 blob = new Blob([data.fileData], { type: fileType });
             } else if (typeof data.fileData === 'string') {
-                // Fallback jika pengirim mengirim base64 / dataURL string
                 const base64Part = data.fileData.includes(',')
                     ? data.fileData.split(',')[1]
                     : data.fileData;
@@ -1830,16 +2040,10 @@
 
     function findKnownPeerByPeerId(peerId) {
         return (
-            cachedOnlinePeers.find((p) => p.peer_id === peerId) ||
-            cachedSavedPeers.find((p) => p.peer_id === peerId) ||
+            cachedOnlinePeers.find((p) => p.peer_id === peerId || p.nim === peerId) ||
+            cachedSavedPeers.find((p) => p.peer_id === peerId || p.nim === peerId) ||
             null
         );
-    }
-
-    function isPeerSavedByPeerId(peerId) {
-        const online = cachedOnlinePeers.find((p) => p.peer_id === peerId);
-        if (online) return Boolean(online.is_saved);
-        return cachedSavedPeers.some((p) => p.peer_id === peerId);
     }
 
     // -------------------------------------------------------------------------
@@ -1853,13 +2057,13 @@
             if (!myPeerId) return;
             try {
                 await navigator.clipboard.writeText(myPeerId);
-                showNotification('Peer ID berhasil disalin ke clipboard.', 'success', 3000);
+                showNotification('NIM / Peer ID berhasil disalin ke clipboard.', 'success', 3000);
             } catch (_) {
-                showNotification(`Peer ID kamu: ${myPeerId}`, 'info', 4000);
+                showNotification(`Peer ID (NIM) kamu: ${myPeerId}`, 'info', 4000);
             }
         });
 
-        els.btnRandomMatch?.addEventListener('click', () => startRandomMatch(null));
+        els.btnRandomMatch?.addEventListener('click', () => startRandomSearch(null));
         els.btnCancelSearch?.addEventListener('click', () => cancelSearch('Pencarian dibatalkan.', 'info'));
         els.btnRefreshPeers?.addEventListener('click', () => fetchPeers());
         els.addPeerForm?.addEventListener('submit', handleAddPeerSubmit);
@@ -1869,10 +2073,14 @@
         els.btnNextPeer?.addEventListener('click', nextPeer);
         els.btnEndCall?.addEventListener('click', endCall);
 
-        els.btnSaveConnectedPeer?.addEventListener('click', () => {
-            const peerId = remotePeerInfo?.peer_id || currentConn?.peer;
-            if (peerId) {
-                quickSavePeer(peerId, els.btnSaveConnectedPeer);
+        els.btnAddFriendConnected?.addEventListener('click', () => {
+            const remoteNim = remotePeerInfo?.nim || remotePeerInfo?.peer_id || currentConn?.peer;
+            if (!remoteNim) return;
+
+            if (remotePeerInfo?.relationship_status === 'pending_received') {
+                acceptIncomingFriendRequest(remotePeerInfo.friendship_id, remoteNim, els.btnAddFriendConnected);
+            } else {
+                sendFriendRequestByNim(remoteNim, els.btnAddFriendConnected);
             }
         });
 
@@ -1906,6 +2114,11 @@
                 } catch (_) {}
             }
             sendBeaconRemove();
+            if (peer && !peer.destroyed) {
+                try {
+                    peer.destroy();
+                } catch (_) {}
+            }
         });
     }
 
@@ -1913,11 +2126,14 @@
     window.USUCommP2P = {
         switchUIState,
         getSafeLocalStream,
+        startRandomSearch,
         handleRemoteDisconnect,
+        checkRemoteFriendshipStatus,
         getState: () => ({
             currentState,
             myPeerId,
             mediaMode,
+            isSkippedByRemote,
             isConnected: Boolean(currentConn && currentConn.open),
         }),
     };

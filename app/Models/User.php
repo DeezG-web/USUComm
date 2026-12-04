@@ -140,12 +140,12 @@ class User extends Authenticatable
 
     public function sentFriendRequests()
     {
-        return $this->hasMany(Friendship::class, 'requester_id');
+        return $this->hasMany(Friendship::class, 'sender_id');
     }
 
     public function receivedFriendRequests()
     {
-        return $this->hasMany(Friendship::class, 'addressee_id');
+        return $this->hasMany(Friendship::class, 'receiver_id');
     }
 
     public function outgoingCalls()

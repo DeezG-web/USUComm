@@ -141,6 +141,11 @@
      data-url-add-peer="{{ route('p2p.add-peer') }}"
      data-url-random-match="{{ route('p2p.random-match') }}"
      data-url-remove="{{ route('p2p.remove') }}"
+     data-url-users-search="{{ route('p2p.users.search') }}"
+     data-url-friend-request="{{ route('p2p.friend-request') }}"
+     data-url-friends="{{ route('p2p.friends') }}"
+     data-url-friend-respond="{{ route('p2p.friend-respond') }}"
+     data-url-messages="{{ route('messages') }}"
      data-ice-servers="{{ json_encode(config('webrtc.ice_servers', [])) }}">
 
     <div class="welcome-head">
@@ -172,10 +177,10 @@
 
                     <div class="p2p-id-bar">
                         <div class="p2p-id-meta">
-                            <small>Peer ID Kamu</small>
-                            <span id="my-peer-id" class="p2p-id-code">Membuat Peer ID...</span>
+                            <small>Peer ID Kamu (NIM)</small>
+                            <span id="my-peer-id" class="p2p-id-code">{{ auth()->user()->nim ?: 'NIM belum diatur' }}</span>
                         </div>
-                        <button type="button" class="secondary-btn" id="btn-copy-peer-id" disabled>Salin Peer ID</button>
+                        <button type="button" class="secondary-btn" id="btn-copy-peer-id" disabled>Salin NIM</button>
                     </div>
 
                     <div class="match-stage" id="matchStage">
@@ -191,9 +196,12 @@
                     <div class="panel-head">
                         <div>
                             <span class="eyebrow">DIREKTORI PEER AKTIF</span>
-                            <h3 style="margin-top:4px">Daftar Peer Online &amp; Tersimpan</h3>
+                            <h3 style="margin-top:4px">Daftar Peer Online &amp; Teman</h3>
                         </div>
-                        <button type="button" class="secondary-btn" id="btn-refresh-peers" style="min-height:34px;padding:0 12px;font-size:10px">↻ Muat Ulang</button>
+                        <div style="display:flex;gap:8px;align-items:center">
+                            <a href="{{ route('friends') }}" class="outline-btn" style="min-height:34px;padding:0 12px;font-size:10px">♧ Kelola Teman</a>
+                            <button type="button" class="secondary-btn" id="btn-refresh-peers" style="min-height:34px;padding:0 12px;font-size:10px">↻ Muat Ulang</button>
+                        </div>
                     </div>
 
                     <div class="p2p-peer-sections">
@@ -209,11 +217,11 @@
 
                         <div>
                             <div class="p2p-peer-col-head">
-                                <h4>Peer Tersimpan</h4>
+                                <h4>Teman Terverifikasi</h4>
                                 <span class="p2p-count-badge" id="saved-peers-count">0</span>
                             </div>
                             <div id="saved-peers-list" class="p2p-peer-list">
-                                <div class="p2p-empty-list">Memuat daftar peer tersimpan...</div>
+                                <div class="p2p-empty-list">Memuat daftar teman...</div>
                             </div>
                         </div>
                     </div>
@@ -222,11 +230,11 @@
 
             <div class="p2p-lobby-side">
                 <aside class="panel">
-                    <h3>Tambah Peer Manual</h3>
-                    <p style="color:var(--body);font-size:10px;line-height:1.7;margin:6px 0 0">Simpan peer baru berdasarkan Peer ID, email, NIM, atau nama lengkap mahasiswa.</p>
+                    <h3>Tambah Teman (Verifikasi)</h3>
+                    <p style="color:var(--body);font-size:10px;line-height:1.7;margin:6px 0 0">Kirim permintaan pertemanan menggunakan NIM atau nama mahasiswa. Setelah diterima, kamu dapat langsung chat di halaman Pesan.</p>
                     <form id="add-peer-form" class="p2p-add-form" novalidate>
-                        <input type="text" id="add-peer-input" name="identifier" placeholder="Masukkan Peer ID / email / NIM / nama" autocomplete="off" required>
-                        <button class="primary" id="btn-add-peer" type="submit" style="width:100%">+ Tambah Peer</button>
+                        <input type="text" id="add-peer-input" name="identifier" placeholder="Masukkan NIM atau nama lengkap" autocomplete="off" required>
+                        <button class="primary" id="btn-add-peer" type="submit" style="width:100%">+ Add Friend</button>
                         <p id="add-peer-feedback" class="p2p-form-feedback p2p-hidden"></p>
                     </form>
                 </aside>
@@ -289,7 +297,7 @@
                             <span class="dot"></span>
                             <span id="connection-mode-label">Terhubung</span>
                         </span>
-                        <button type="button" class="secondary-btn" id="btn-save-connected-peer">+ Simpan Peer</button>
+                        <button type="button" class="primary" id="btn-add-friend-connected" style="min-height:36px;padding:0 14px;font-size:11px">+ Add Friend</button>
                     </div>
                 </div>
 

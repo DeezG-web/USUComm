@@ -10,6 +10,17 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+    @auth
+    @php
+        $authUserPayload = [
+            'id' => auth()->id(),
+            'name' => auth()->user()->name,
+            'nim' => auth()->user()->nim,
+            'faculty' => auth()->user()->faculty ?? '',
+        ];
+    @endphp
+    <script>window.AUTH_USER = @json($authUserPayload);</script>
+    @endauth
 </head>
 <body>
 <div class="app-shell">

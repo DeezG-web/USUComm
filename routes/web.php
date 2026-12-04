@@ -60,6 +60,11 @@ Route::middleware(['auth', 'active.account'])->group(function () {
         Route::post('/add-peer', [PeerController::class, 'addPeer'])->name('add-peer');
         Route::get('/random-match', [PeerController::class, 'randomMatch'])->name('random-match');
         Route::post('/remove', [PeerController::class, 'remove'])->name('remove');
+
+        Route::get('/users/search', [PeerController::class, 'searchUsers'])->name('users.search');
+        Route::post('/friend-request', [PeerController::class, 'friendRequest'])->name('friend-request');
+        Route::get('/friends', [PeerController::class, 'friends'])->name('friends');
+        Route::post('/friend-respond', [PeerController::class, 'friendRespond'])->name('friend-respond');
     });
 });
 

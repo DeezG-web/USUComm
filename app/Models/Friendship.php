@@ -3,36 +3,29 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Friendship extends Model
 {
+    public const STATUS_PENDING = 'pending';
+    public const STATUS_ACCEPTED = 'accepted';
+    public const STATUS_REJECTED = 'rejected';
+
+    protected $table = 'friendships';
+
     protected $fillable = [
-        'requester_id',
-        'addressee_id',
+        'sender_id',
+        'receiver_id',
         'status',
-        'matched_via_id',
-        'responded_at',
     ];
 
-    protected function casts(): array
+    public function sender(): BelongsTo
     {
-        return [
-            'responded_at' => 'datetime',
-        ];
+        return $this->belongsTo(User::class, 'sender_id');
     }
 
-    public function requester()
+    public function receiver(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'requester_id');
-    }
-
-    public function addressee()
-    {
-        return $this->belongsTo(User::class, 'addressee_id');
-    }
-
-    public function matchedVia()
-    {
-        return $this->belongsTo(MatchRecord::class, 'matched_via_id');
+        return $this->belongsTo(User::class, 'receiver_id');
     }
 }

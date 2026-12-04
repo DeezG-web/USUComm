@@ -107,6 +107,9 @@
             <label>Nama lengkap
                 <input name="name" value="{{ old('name',auth()->user()->name) }}" maxlength="100" required>
             </label>
+            <label>NIM (digunakan sebagai Peer ID)
+                <input name="nim" value="{{ old('nim',auth()->user()->nim) }}" maxlength="30" required>
+            </label>
             <div class="profile-form-grid">
                 <label>Fakultas
                     <input name="faculty" value="{{ old('faculty',auth()->user()->faculty) }}" maxlength="120">
